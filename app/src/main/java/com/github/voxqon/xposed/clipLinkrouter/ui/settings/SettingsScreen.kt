@@ -86,6 +86,7 @@ import com.github.voxqon.xposed.clipLinkrouter.data.settings.AppSettings
 import com.github.voxqon.xposed.clipLinkrouter.data.settings.ClipboardToastPreference
 import com.github.voxqon.xposed.clipLinkrouter.data.settings.SettingsRepository
 import com.github.voxqon.xposed.clipLinkrouter.notification.NotificationHelper
+import com.github.voxqon.xposed.clipLinkrouter.price.PriceConfig
 import com.github.voxqon.xposed.clipLinkrouter.ui.rules.GroupHeader
 import com.github.voxqon.xposed.clipLinkrouter.ui.rules.RuleRow
 import com.github.voxqon.xposed.clipLinkrouter.ui.rules.RulesViewModel
@@ -138,6 +139,9 @@ class SettingsViewModel(
     fun setMaxTextLength(v: Int) = updateSetting { repo.setMaxTextLength(v) }
     fun setAlwaysFallback(v: Boolean) = updateSetting { repo.setAlwaysFallbackToBrowser(v) }
     fun setKoulingEnabled(v: Boolean) = updateSetting { repo.setKoulingEnabled(v) }
+    fun setPriceEnabled(v: Boolean) = updateSetting { repo.setPriceEnabled(v) }
+    fun setPriceConfig(config: PriceConfig, initial: PriceConfig) =
+        updateSetting { repo.setPriceConfig(config, initial) }
 
     fun setHideClipboardReadToast(hidden: Boolean) {
         if (_ui.value.hideClipboardReadToast == null || _ui.value.savingClipboardToastPreference) return
@@ -229,8 +233,15 @@ fun SettingsScreen(
     }
 
     var showModuleHelp by remember { mutableStateOf(false) }
+    var versionTaps by remember { mutableStateOf(VersionTaps()) }
+    var showPriceDialog by remember { mutableStateOf(false) }
+    val priceStatus by app.priceLookups.lastStatus.collectAsStateWithLifecycle()
+    val scroll = rememberScrollState()
     if (showModuleHelp) {
         LsposedHelpDialog(onDismiss = { showModuleHelp = false })
+    }
+    if (showPriceDialog && versionTaps.visible) {
+        PriceConfigDialog(ui.settings.priceConfig, { showPriceDialog = false }, vm::setPriceConfig)
     }
 
     Scaffold(
@@ -248,7 +259,7 @@ fun SettingsScreen(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -435,11 +446,14 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Surface(
+                            modifier = Modifier.clickable {
+                                versionTaps = versionTaps.onTap(android.os.SystemClock.elapsedRealtime())
+                            },
                             shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                text = "v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -456,6 +470,30 @@ fun SettingsScreen(
                 }
             }
 
+            if (versionTaps.visible) {
+                LaunchedEffect(Unit) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    scroll.animateScrollTo(scroll.maxValue)
+                }
+                SettingsGroup(title = "商品历史比价") {
+                    SettingSwitchItem(
+                        title = "启用商品历史比价",
+                        subtitle = "匹配京东、淘宝或天猫商品时查询价格",
+                        checked = ui.settings.priceEnabled,
+                        onCheckedChange = vm::setPriceEnabled,
+                        enabled = !ui.loading,
+                    )
+                    if (ui.settings.priceEnabled) {
+                        val status = when {
+                            ui.settings.priceConfig.errors().isNotEmpty() -> "比价配置格式无效，请检查配置"
+                            !ui.settings.priceConfig.usable() -> "请填写有效的 Cookie 后开始查询"
+                            else -> priceStatus?.description
+                        }
+                        status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    TextButton(onClick = { showPriceDialog = true }, enabled = !ui.loading) { Text("配置比价服务") }
+                }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
